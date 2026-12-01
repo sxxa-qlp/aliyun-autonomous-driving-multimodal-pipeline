@@ -1,20 +1,15 @@
 # 阿里云 PAI 平台自动驾驶数据处理、训练与推理实践
 
-> 文章来源：[Notion 实践笔记](https://app.notion.com/p/aliyun-PAI-417790d88f7f80778eabc681a20c9507)，整理为 GitHub 可阅读的 Markdown。原文保留了部分 DSW 实验过程及代码；仓库中的 [Notebook 01](notebooks/01_multimodal_data_processing.ipynb) 与 [Notebook 02](notebooks/02_multimodal_model_training_inference.ipynb) 是可运行版本。
->
-> **公开安全提示**：RAM AccessKey、API Key 等凭证仅保存在本地 `.env`，请勿提交到 GitHub。Notion 图片已保存至本仓库 images/ 目录，并在 README 中使用相对路径显示；公开仓库请勿包含未脱敏的密钥。
-
 ## 背景介绍
 
 选择阿里云的PAI平台学习，是因为我是阿里云ECS的重度用户，感觉aliyun平台的易用性和生态丰富性以及模型方面相比腾讯、华为、京东云都好太多了（毕竟aliyun对标的AWS）。
 
 两个官方教程包括：
 
-- 学习并熟悉自动驾驶图象的多模态数据处理pipeline 
+- [学习并熟悉自动驾驶图像的多模态数据处理pipeline](https://pai.console.aliyun.com/?regionId=cn-hangzhou&spm=5176.ecscore_server-lite.console-base_search-panel.dvisited_learn.521b4df5PrhLU6&workspaceId=678701#/dsw-gallery-workspace/preview/aliyun/dataWorks/MultimodalDataProcessingofAutonomousDrivingImages?desc%5B0%5D=%E8%87%AA%E5%8A%A8%E9%A9%BE%E9%A9%B6&category=&pageNum=1&searchValue=%E8%87%AA%E5%8A%A8%E9%A9%BE%E9%A9%B6&selectedHotword=)
 
   **Multimodal Data Processing of Autonomous Driving Images**：前视图像 → Paimon → Caption / Metadata → Embedding → 向量检索。
-
-- 学习并熟悉多模态数据下的模型训练与推理
+- [学习并熟悉多模态数据下的模型训练与推理](https://pai.console.aliyun.com/?regionId=cn-hangzhou&spm=5176.ecscore_server-lite.console-base_search-panel.dvisited_learn.521b4df5PrhLU6&workspaceId=678701#/dsw-gallery-workspace/preview/aliyun/dataWorks/MultimodalModelTrainingInferenceInAutonomousDriving?desc%5B0%5D=%E8%87%AA%E5%8A%A8%E9%A9%BE%E9%A9%B6&category=&pageNum=1&searchValue=%E8%87%AA%E5%8A%A8%E9%A9%BE%E9%A9%B6&selectedHotword=)
 
   **Multimodal Model Training & Inference Pipeline**：Paimon → 固定训练/验证划分 → Qwen2-VL 基线推理 → QLoRA → 同图推理对比。
 
@@ -22,13 +17,13 @@
 
 注意：
 
-1. **第二个教程要在第一个完成的基础上进行**，否则会因为没有paimon数据表导致无法训练。
-2. 数据处理教程的目的是创建一个paimon来描述多模态数据，包括：
+1. **第二个教程要在第一个完成的基础上进行**，否则会因为没有Paimon数据表导致无法训练。
+2. 数据处理教程的目的是创建一个Paimon来描述多模态数据，包括：
    1. Caption（场景描述）
-   2. Metadata（场景结构化描述json data）
-   3. embeding（图片经过embedding模型返回来的高维特征向量）
+   2. Metadata（场景结构化描述JSON data）
+   3. embedding（图片经过embedding模型返回来的高维特征向量）
 
-   教程中获取这个多模态数据需要用到datawork+livy gateway+EMR访问dlf/paimon，这些是阿里云数据中台的架构【TODO：留个坑，有时间去研究下这个架构】，通过datawork平台利用livy gateway接口提交计算任务给EMR计算引擎，EMR会访问指定oss或者dlf/paimon的数据。好处是EMR内嵌了ai function可以方便的通过接口获得Caption + Metadata + embending。
+   教程中获取这个多模态数据需要用到DataWorks+Livy Gateway+EMR访问DLF/Paimon，这些是阿里云数据中台的架构【TODO：留个坑，有时间去研究下这个架构】，通过DataWorks平台利用Livy Gateway接口提交计算任务给EMR计算引擎，EMR会访问指定OSS或者DLF/Paimon的数据。好处是EMR内嵌了AI Function可以方便的通过接口获得Caption + Metadata + embedding。
 
    但缺点也很明显，这套“屠龙技”对于这个教程实在是杀鸡用牛刀了，毕竟我们重点也不在这个地方。所以我们通过如下方法获取：
 
@@ -56,15 +51,15 @@
 ### 1.创建DSW
 
 1. 在 [阿里云控制台](https://home.console.aliyun.com/) 登录。
-2. 打开 [PAI 控制台](https://pai.console.aliyun.com/)，选择 **华东 1（杭州）`cn-hangzhou`**，创建或选择工作空间。
+2. 打开 [PAI 控制台](https://pai.console.aliyun.com/)，选择 **华东 1（杭州）**`cn-hangzhou`，创建或选择工作空间。
 3. 在工作空间中进入 **交互式建模（DSW）**，创建实例。
 4. 选择兼容 CUDA 的镜像 / Python 3.11 环境；配置系统云盘。
 
-目前的活动是aliyun PAI平台连续三个月，每月送250计算时，合计750cu。这个计算时是用来租dsw机器的计费单位，比如750cu大致可使用**ecs.gn7i-c8g1.2xlarge**，即**8c30g A10-24g**独显的dsw机器约107h，优先选这个配置的机器，因为独显高且消耗额度少，而且支持FP16 BF16 TF32,相比V100多支持后者，因为A系列是SM8.6 cuda，gpu的架构大升级。
+目前的活动是aliyun PAI平台连续三个月，每月送250计算时，合计750cu。这个计算时是用来租DSW机器的计费单位，比如750cu大致可使用**ecs.gn7i-c8g1.2xlarge**，即**8c30g A10-24g**独显的DSW机器约107h，优先选这个配置的机器，因为独显高且消耗额度少，而且支持FP16 BF16 TF32,相比V100多支持后者，因为A系列是SM8.6 CUDA，GPU的架构大升级。
 
 ![Notion 原文配图 02](images/notion-02.png)
 
-选择不同gpu型号，可选的镜像已经是筛选之后的，也就是gpu的驱动和cuda肯定是兼容的。我们只用选择项目要求的pytorch、cuda、py版本对应的镜像就好了，很省心。比如：pytorch:2.9.1-gpu-py311-cu126-ubuntu24.04-accl。【TODO：留个坑，后面写一个pytorch cuda gpu driver的兼容链文档】
+选择不同GPU型号，可选的镜像已经是筛选之后的，也就是GPU的驱动和CUDA肯定是兼容的。我们只用选择项目要求的PyTorch、CUDA、py版本对应的镜像就好了，很省心。比如：pytorch:2.9.1-gpu-py311-cu126-ubuntu24.04-accl。【TODO：留个坑，后面写一个PyTorch CUDA GPU driver的兼容链文档】
 
 ![Notion 原文配图 03](images/notion-03.png)
 
@@ -76,41 +71,39 @@
 
 [https://help.aliyun.com/zh/pai/product-overview/estimation-of-the-required-video-memory-for-the-model?spm=a2c4g.11186623.help-menu-30347.d012.648d4c4bCXymYa](https://help.aliyun.com/zh/pai/product-overview/estimation-of-the-required-video-memory-for-the-model?spm=a2c4g.11186623.help-menu-30347.d_0_1_2.648d4c4bCXymYa)
 
-**领取emr试用链接**
+**领取EMR试用链接**
 
 [https://free.aliyun.com/?utmsource=chatgpt.com&searchKey=EMR](https://free.aliyun.com/?utm_source=chatgpt.com&searchKey=EMR)
 
-### 2.ram给dlf授权
+### 2.RAM给DLF授权
 
-1. 在 [RAM 控制台](https://ram.console.aliyun.com/) 给 **RAM 角色授权DLF（data lake formation），id和key只在创建的时候显示一次，需要留存，在dsw里访问dlf的时候会用到**。
+1. 在 [RAM 控制台](https://ram.console.aliyun.com/) 给 **RAM 角色授权DLF（Data Lake Formation），ID和Key只在创建的时候显示一次，需要留存，在DSW里访问DLF的时候会用到**。
 
    ![Notion 原文配图 04](images/notion-04.png)
 
-   ![Notion 原文配图 05](images/notion-05.png)
-
-2. 回到DLF首页同步ram授权，注意地域要确认和dsw区域一致。我的dsw在杭州1，这里用上海1演示。
+     ![Notion 原文配图 05](images/notion-05.png)
+2. 回到DLF首页同步RAM授权，注意地域要确认和DSW区域一致。我的DSW在杭州1，这里用上海1演示。
 
    ![Notion 原文配图 06](images/notion-06.png)
 
-   创建DLF catalogs
+     创建DLF catalogs
 
-   ![Notion 原文配图 07](images/notion-07.png)
+     ![Notion 原文配图 07](images/notion-07.png)
 
-   对这个dlf数据目录里面的paimon表授权读写操作
+     对这个DLF数据目录里面的Paimon表授权读写操作
 
-   ![Notion 原文配图 08](images/notion-08.png)
+     ![Notion 原文配图 08](images/notion-08.png)
 
-   读写操作要分别授权，因为会从这里读原始图，会写入多模态的数据
+     读写操作要分别授权，因为会从这里读原始图，会写入多模态的数据
 
-   ![Notion 原文配图 09](images/notion-09.png)
+     ![Notion 原文配图 09](images/notion-09.png)
 
 ### 3.准备模型密钥
 
 1. **视觉标注**：使用支持 OpenAI Responses 图像输入的视觉模型 API，比如gpt-6.1-sol
-2. **多模态 Embedding**：通义 `tongyi-embedding-vision-plus`，使用百炼 **DashScope 原生多模态 Embedding 接口**，配置 `EMBEDDING_API_URL` 和 `EMBEDDING_API_KEY`；本次结果为 1152 维。注意，这里必须使用百炼提供的 **DashScope 接口**，[官方](https://docs.bailian.console.aliyun.com/zh/model-studio/embedding#:~:text=%E5%A4%9A%E6%A8%A1%E6%80%81%E7%8B%AC%E7%AB%8B%E5%90%91%E9%87%8F%E5%8C%96%E5%8A%9F%E8%83%BD%E9%9C%80%E8%A6%81%E9%80%9A%E8%BF%87%20DashScope%20SDK%20%E6%88%96%20API%20%E6%9D%A5%E8%B0%83%E7%94%A8%EF%BC%8C%E4%B8%8D%E6%94%AF%E6%8C%81%20OpenAI%20%E5%85%BC%E5%AE%B9%E6%8E%A5%E5%8F%A3%E8%B0%83%E7%94%A8%E6%88%96%E5%9C%A8%E6%8E%A7%E5%88%B6%E5%8F%B0%E7%9B%B4%E6%8E%A5%E4%BD%BF%E7%94%A8%E3%80%82)文档说了这里不支持openai兼容url。
+2. **多模态 Embedding**：通义 `tongyi-embedding-vision-plus`，使用百炼 **DashScope 原生多模态 Embedding 接口**，配置 `EMBEDDING_API_URL` 和 `EMBEDDING_API_KEY`；本次结果为 1152 维。注意，这里必须使用百炼提供的 **DashScope 接口**，[官方](https://docs.bailian.console.aliyun.com/zh/model-studio/embedding#:~:text=%E5%A4%9A%E6%A8%A1%E6%80%81%E7%8B%AC%E7%AB%8B%E5%90%91%E9%87%8F%E5%8C%96%E5%8A%9F%E8%83%BD%E9%9C%80%E8%A6%81%E9%80%9A%E8%BF%87%20DashScope%20SDK%20%E6%88%96%20API%20%E6%9D%A5%E8%B0%83%E7%94%A8%EF%BC%8C%E4%B8%8D%E6%94%AF%E6%8C%81%20OpenAI%20%E5%85%BC%E5%AE%B9%E6%8E%A5%E5%8F%A3%E8%B0%83%E7%94%A8%E6%88%96%E5%9C%A8%E6%8E%A7%E5%88%B6%E5%8F%B0%E7%9B%B4%E6%8E%A5%E4%BD%BF%E7%94%A8%E3%80%82)文档说了这里不支持OpenAI兼容URL。
 
    ![Notion 原文配图 10](images/notion-10.png)
-
 3. **训练基础模型**：`Qwen/Qwen2-VL-2B-Instruct` 从 [ModelScope 魔搭](https://modelscope.cn/models/Qwen/Qwen2-VL-2B-Instruct) 下载到 DSW 云盘，**跳转对应的代码**
 
 ## 1. 工作流与源码导航
@@ -135,8 +128,6 @@ aliyun-autonomous-driving-multimodal-pipeline/
     └── 02_multimodal_model_training_inference.ipynb
 ```
 
-> 这两个 Notebook 是**自包含实现**，但并不是“零依赖”：依然需要安装第三方 Python 库，并提供 nuScenes 数据、已存在的 Paimon 表或导出的 JSONL。Notebook 02 无需运行 Notebook 01 的 Python 内存变量。
-
 ## 2. 阿里云用户准备工作（控制台操作）
 
 以下操作是在**阿里云控制台**完成的，区别于后续 DSW Notebook 中运行的代码。
@@ -152,7 +143,7 @@ aliyun-autonomous-driving-multimodal-pipeline/
 
 云端入口：[PAI](https://pai.console.aliyun.com/) · [DLF 2.0](https://dlf-next.console.aliyun.com/) · [RAM](https://ram.console.aliyun.com/) · [百炼](https://bailian.console.aliyun.com/)。控制台页面、资源与计费可能随地域及账号权限变化。
 
-**原教程与本仓库的差异**：原阿里云案例包含 EMR Serverless Spark、DLC 多卡训练和 EAS 部署。为了降低成本，我们实际走通的是 **DSW + PyPaimon REST + OpenAI 兼容视觉 API + 百炼 Embedding + DSW 单卡 QLoRA**，未验证的 DLC / EAS 路线不计入本仓库已实现功能。
+**原教程与本仓库的差异**：原阿里云案例包含 EMR Serverless Spark、DLC 多卡训练和 EAS 部署。为了降低成本，我们实际走通的是 **DSW + PyPaimon REST + OpenAI 兼容视觉 API + 百炼 Embedding + DSW 单卡 QLoRA**。
 
 ## 3. Part 1：Multimodal Data Processing of Autonomous Driving Images
 
@@ -166,37 +157,37 @@ aliyun-autonomous-driving-multimodal-pipeline/
 
 ![Notion 原文配图 11](images/notion-11.png)
 
-| 变量 | 值 |
-| --- | --- |
-| `ALIBABA_CLOUD_ACCESS_KEY_ID` | 【必填】填写你自己的 RAM AccessKey ID。 |
-| `ALIBABA_CLOUD_ACCESS_KEY_SECRET` | 【必填】填写你自己的 RAM AccessKey Secret。 |
-| `VISION_API_BASE_URL` | 【必填】填写视觉标注服务的 API Base URL。 |
-| `VISION_API_KEY` | 【必填】填写视觉标注服务的 API 密钥。 |
-| `EMBEDDING_API_KEY` | 【必填】填写对应 Embedding 服务的 API 密钥。 |
-| `VISION_MODEL` | 【指定使用值】`gpt-6.1-sol`，用于 Caption / Metadata。模板原值为 `your-vision-model`，需要在 `.env` 中修改。 |
-| `EMBEDDING_API_URL` | 【指定使用值】`https://YOUR_BAILIAN_ENDPOINT.cn-beijing.maas.aliyuncs.com/api/v1/services/embeddings/multimodal-embedding/multimodal-embedding` |
-| `USE_FULL_MINI` | 【默认】`false` `false`：20 张图片跑流程。 `true`：全部 mini CAM\_FRONT 图片。 |
-| `ALIYUN_REGION` | 【默认】`cn-hangzhou`，与实际 DLF 服务地域一致。 |
-| `DLF_REST_URI` | 【默认】`https://dlfnext.cn-hangzhou.aliyuncs.com` |
-| `DLF_WAREHOUSE` | 【默认】`vehicle_lake_demo`，如与你创建的 Warehouse 不同则修改。 |
-| `DLF_OSS_ENDPOINT` | 【默认】`oss-cn-hangzhou.aliyuncs.com`，按实际 OSS 配置确认。 |
-| `ALIBABA_CLOUD_SECURITY_TOKEN` | 【默认】留空；长期 RAM AccessKey 无需填写。使用 STS 临时凭证时需填写配套 Token。 |
-| `PAIMON_RAW_TABLE` | 【默认】`default.camfront_raw_images` 全量模式自动追加 `_full_mini` 后缀，已有该后缀时不重复追加。 |
-| `PAIMON_ENRICHED_TABLE` | 【默认】`default.camfront_ai_enriched` 全量模式自动追加 `_full_mini` 后缀，已有该后缀时不重复追加。 |
-| `EMBEDDING_MODEL` | 【默认】`tongyi-embedding-vision-plus` |
-| `EMBEDDING_VECTOR_DIM` | 【默认】`1152`，须与模型实际输出维度一致。 |
-| `WORK_DIR` | 【默认】`/mnt/systemDisk/ad_multimodal`，保存数据、标注 CSV、缓存和备份。 |
-| `MODEL_ID` | 【默认】`Qwen/Qwen2-VL-2B-Instruct`，后续训练的基础模型；本 Notebook 不执行训练。 |
-| `MODEL_CACHE_DIR` | 【默认】`/mnt/systemDisk/model_cache`，后续训练的模型缓存目录。 |
-| `SPLIT_RANDOM_SEED` | 【默认】`20260520`，后续训练/验证数据划分的随机种子。 |
-| `VALIDATION_RATIO` | 【默认】`0.05`，后续训练的验证集比例。 |
-| `IMAGE_MAX_TOKENS` | 【默认】`256`，后续训练的图像 token 预算参数。 |
+| 变量                                | 值                                                                                                                                        |
+| --------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `ALIBABA_CLOUD_ACCESS_KEY_ID`     | 【必填】填写你自己的 RAM AccessKey ID。                                                                                                             |
+| `ALIBABA_CLOUD_ACCESS_KEY_SECRET` | 【必填】填写你自己的 RAM AccessKey Secret。                                                                                                         |
+| `VISION_API_BASE_URL`             | 【必填】填写视觉标注服务的 API Base URL。                                                                                                              |
+| `VISION_API_KEY`                  | 【必填】填写视觉标注服务的 API 密钥。                                                                                                                    |
+| `EMBEDDING_API_KEY`               | 【必填】填写对应 Embedding 服务的 API 密钥。                                                                                                           |
+| `VISION_MODEL`                    | 【指定使用值】`gpt-6.1-sol`，用于 Caption / Metadata。模板原值为 `your-vision-model`，需要在 `.env` 中修改。                                                     |
+| `EMBEDDING_API_URL`               | 【指定使用值】`https://YOUR_BAILIAN_ENDPOINT.cn-beijing.maas.aliyuncs.com/api/v1/services/embeddings/multimodal-embedding/multimodal-embedding` |
+| `USE_FULL_MINI`                   | 【默认】`false` `false`：20 张图片跑流程。 `true`：全部 mini CAM\_FRONT 图片。                                                                               |
+| `ALIYUN_REGION`                   | 【默认】`cn-hangzhou`，与实际 DLF 服务地域一致。                                                                                                        |
+| `DLF_REST_URI`                    | 【默认】`https://dlfnext.cn-hangzhou.aliyuncs.com`                                                                                           |
+| `DLF_WAREHOUSE`                   | 【默认】`vehicle_lake_demo`，如与你创建的 Warehouse 不同则修改。                                                                                          |
+| `DLF_OSS_ENDPOINT`                | 【默认】`oss-cn-hangzhou.aliyuncs.com`，按实际 OSS 配置确认。                                                                                         |
+| `ALIBABA_CLOUD_SECURITY_TOKEN`    | 【默认】留空；长期 RAM AccessKey 无需填写。使用 STS 临时凭证时需填写配套 Token。                                                                                    |
+| `PAIMON_RAW_TABLE`                | 【默认】`default.camfront_raw_images` 全量模式自动追加 `_full_mini` 后缀，已有该后缀时不重复追加。                                                                  |
+| `PAIMON_ENRICHED_TABLE`           | 【默认】`default.camfront_ai_enriched` 全量模式自动追加 `_full_mini` 后缀，已有该后缀时不重复追加。                                                                 |
+| `EMBEDDING_MODEL`                 | 【默认】`tongyi-embedding-vision-plus`                                                                                                       |
+| `EMBEDDING_VECTOR_DIM`            | 【默认】`1152`，须与模型实际输出维度一致。                                                                                                                 |
+| `WORK_DIR`                        | 【默认】`/mnt/systemDisk/ad_multimodal`，保存数据、标注 CSV、缓存和备份。                                                                                   |
+| `MODEL_ID`                        | 【默认】`Qwen/Qwen2-VL-2B-Instruct`，后续训练的基础模型；本 Notebook 不执行训练。                                                                              |
+| `MODEL_CACHE_DIR`                 | 【默认】`/mnt/systemDisk/model_cache`，后续训练的模型缓存目录。                                                                                           |
+| `SPLIT_RANDOM_SEED`               | 【默认】`20260520`，后续训练/验证数据划分的随机种子。                                                                                                         |
+| `VALIDATION_RATIO`                | 【默认】`0.05`，后续训练的验证集比例。                                                                                                                   |
+| `IMAGE_MAX_TOKENS`                | 【默认】`256`，后续训练的图像 token 预算参数。                                                                                                            |
 
 在 JupyterLab 里通过 **Kernel → Restart Kernel** 重启
 
 ### Step 1 · 加载 `.env`（重启 Kernel 后需要执行）
 
-**可调参数**：`candidates` 是仓库根目录的搜索位置列表，自定义目录结构时可补充路径。`load_dotenv(..., override=False)` 保留已有进程环境变量；改为 `True` 则允许 `.env` 覆盖同名变量。修改 `.env` 后建议重启 Kernel，从本步骤重新加载。
+**可调参数**：`candidates` 是仓库根目录的搜索位置列表，自定义目录结构时可补充路径。`load_dotenv(..., override=False)` 保留已有进程环境变量；改为 `True` 则允许 `.env` 覆盖同名变量。修改 `.env` 后建议重启 Kernel，需要再运行本步骤重新加载参数。
 
 [Notebook 01 - Step 1](notebooks/01_multimodal_data_processing.ipynb#step-1--加载-env重启-kernel-后执行)
 
@@ -204,7 +195,7 @@ aliyun-autonomous-driving-multimodal-pipeline/
 
 ### Step 2 · 参数与环境检查
 
-**可调参数（在 `.env` 中设置）**：
+**可调参数（在** `.env` **中设置）**：
 
 环境检查中的 `configured` 只表示参数非空，不代表认证成功；Step 4 才验证真实连接。
 
@@ -228,7 +219,7 @@ aliyun-autonomous-driving-multimodal-pipeline/
 
 **可调参数**：`.env` 中 `USE_FULL_MINI=false`（默认）时，优先从 sweeps、其次从 samples 选择同日志连续 20 张图；`true` 时合并 samples 和 sweeps 的全部 CAM\_FRONT 图片，按文件名去重。全量模式使用 `_full_mini` 后缀表及独立标注 CSV。
 
-全量模式后续生成视觉capture和Embedding 的费用更高而且需要等的时间比较长，我额度有限先走小批量跑通流程，后面等额度刷新了在跑全量的。
+全量模式后续生成 Caption 和Embedding 的费用更高而且需要等的时间比较长，我额度有限先走小批量跑通流程，后面等额度刷新了再跑全量的。
 
 [Notebook 01 - Step 3.2](notebooks/01_multimodal_data_processing.ipynb#step-32--选择全量-mini-或-20-张连续-cam_front-图片)
 
@@ -240,7 +231,7 @@ aliyun-autonomous-driving-multimodal-pipeline/
 
 ![Notion 原文配图 16](images/notion-16.png)
 
-数据湖连接正常，一个生图表，一个增强表
+数据湖连接正常，一个原始图像表，一个增强表
 
 ### Step 5 · 写入原始 Paimon 表并回读图片
 
@@ -284,13 +275,13 @@ aliyun-autonomous-driving-multimodal-pipeline/
 
 无主键 Append 表不支持通过追加同 ID 行来更新。先将**整表备份为 Parquet**，计算向量，再明确 Overwrite，最后重新读取校验。期间不要并发写入。
 
-**可调参数**：`RUN_VECTOR_BACKFILL=True` 执行批量向量回填，`False` 跳过；调用参数 `confirm_overwrite=True` 明确允许覆盖，设为 `False` 会在需要覆盖时中止。备份保存在 `.env` 的 `WORK_DIR/backups`。执行顺序为备份、生成向量、Overwrite、回读校验；已有完整向量时跳过，空表/重复 ID/部分已有向量时中止。**会修改云端数据并可能产生大量 Embedding 费用**，请确认目标表、无并发写入且备份空间充足。
+**可调参数**：`RUN_VECTOR_BACKFILL=True` 执行批量向量回填，`False` 跳过；调用参数 `confirm_overwrite=True` 明确允许覆盖，设为 `False` 会在需要覆盖时中止。备份保存在 `.env` 的 `WORK_DIR/backups`。执行顺序为备份、生成向量、Overwrite、回读校验；已有完整向量时会跳过。
 
 [Notebook 01 - Step 9](notebooks/01_multimodal_data_processing.ipynb#step-9--安全回填-paimon-向量字段)
 
 ![Notion 原文配图 20](images/notion-20.png)
 
-吧embedding回填到paimon表里面，至此，enrichment table就完成了
+把embedding回填到Paimon表里面，至此，enrichment table就完成了
 
 ### Step 10 · 以图搜图 / 以文搜图：余弦 Top-5
 
@@ -306,7 +297,7 @@ NumPy 进行精确余弦相似度检索，未使用 Milvus/ANN，这个就是；
 
 #### Step 10.2 · 以文搜图：自然语言查询 Top-5
 
-**可调参数**：`RUN_TEXT_RETRIEVAL=True` 执行文本检索，`False` 跳过；`query` 设置自然语言查询内容，`cosine_topk(..., k=5)` 的 `k` 控制返回数量。使用 Step 8 的 Embedding 配置和 Step 9 的图像向量；文本向量也调用的是tongyi的vison模型，输出维度也是1152，这样才能在同维语义空间通过余弦比较相似
+**可调参数**：`RUN_TEXT_RETRIEVAL=True` 执行文本检索，`False` 跳过；`query` 设置自然语言查询内容，`cosine_topk(..., k=5)` 的 `k` 控制返回数量。使用 Step 8 的 Embedding 配置和 Step 9 的图像向量；文本向量也调用的是Tongyi的vision模型，输出维度也是1152，这样才能在同维语义空间通过余弦比较相似
 
 [Notebook 01 - Step 10.2](notebooks/01_multimodal_data_processing.ipynb#step-102--以文搜图自然语言查询-top-5)
 
@@ -344,8 +335,6 @@ NumPy 进行精确余弦相似度检索，未使用 Milvus/ANN，这个就是；
 
 ![Part 2 Step 0 - 1](images/part2-step-00-01.png)
 
-[//]: # (待添加：环境准备截图与实践评论。)
-
 ### Step 1 · 加载 `.env` 并检查 A10 GPU
 
 加载配置并检查 Python、依赖版本、CUDA、GPU 型号及计算能力，通过 GPU 张量运算确认环境可用。配置显示 `configured` 仅表示变量非空，不代表云端认证成功。
@@ -354,8 +343,6 @@ NumPy 进行精确余弦相似度检索，未使用 Milvus/ANN，这个就是；
 
 ![Part 2 Step 1 - 1](images/part2-step-01-01.png)
 
-[//]: # (待添加：A10 环境检查输出截图与实践评论；不要展示密钥。)
-
 ### Step 2 · 从本地 JSONL 复用 19/1 划分，或从 Paimon 重新导出
 
 优先复用已有的 `train.jsonl`、`validation.jsonl` 和划分记录；首次准备数据时再开启 `RUN_EXPORT_FROM_PAIMON=True`。保持验证图片不变，避免重新划分后无法公平比较微调前后的输出。
@@ -363,8 +350,6 @@ NumPy 进行精确余弦相似度检索，未使用 Milvus/ANN，这个就是；
 [Notebook 02 - Step 2](notebooks/02_multimodal_model_training_inference.ipynb#step-2--从本地-jsonl-复用-191-划分或从-paimon-重新导出)
 
 ![Part 2 Step 2 - 1](images/part2-step-02-01.png)
-
-[//]: # (待添加：导出结果、训练/验证样本数截图与实践评论。)
 
 ### Step 3 · 可视化样本、Caption 统计与数据集分布
 
@@ -376,11 +361,13 @@ NumPy 进行精确余弦相似度检索，未使用 Milvus/ANN，这个就是；
 
 ![Part 2 Step 3 - 2](images/part2-step-03-02.png)
 
-[//]: # (待添加：样本预览、Caption 统计截图与实践评论。)
-
 ### Step 4 · ModelScope 模型缓存与 NF4/FP16 量化加载
 
 首次的话会从ModelScope魔搭社区下载`Qwen/Qwen2-VL-2B-Instruct`并缓存到本地，之后运行会复用。以 4-bit NF4 存储权重、FP16 计算。加载后保留当前 Kernel 中的 `model` 与 `processor`，供后续推理和训练使用。
+
+- `AutoProcessor`：负责准备模型的输入数据。
+- `BitsAndBytesConfig`：负责定义权重量化策略。
+- `Qwen2VLForConditionalGeneration`：负责构建模型、加载权重，并按量化配置部署到 GPU。
 
 ```python
     # Qwen2-VL 按每个视觉 Token 约 28×28 像素设置图像缩放范围，限制显存开销。
@@ -414,9 +401,12 @@ NumPy 进行精确余弦相似度检索，未使用 Milvus/ANN，这个就是；
 
 **quantization创建4-bit量化配置**
 
-- `AutoProcessor`：负责准备模型的输入数据。
-- `BitsAndBytesConfig`：负责定义权重量化策略。
-- `Qwen2VLForConditionalGeneration`：负责构建模型、加载权重，并按量化配置部署到 GPU。
+- `load_in_4bit=True`：开启 4-bit 权重量化加载
+- `bnb_4bit_quant_type="nf4"`：指定这 4 bit 怎样表示权重权重，以 4-bit 编码存储
+- `bnb_4bit_compute_dtype=torch.float16`：指定量化层的计算类型，需要运算时，底层根据量化编码和缩放信息反量化权重，并按配置的 FP16 计算类型使用它们。
+-  `bnb_4bit_use_double_quant=True`：再压缩量化信息。第一次量化除了保存权重编码，还需要保存每块权重的缩放系数等信息。
+
+  开启二次量化后，这些缩放信息本身也会被进一步量化压缩，从而再节省一些显存。
 
 ```python
     # 将整个模型放到第 0 张 GPU；非量化浮点部分使用 FP16，Attention 沿用 eager 实现。
@@ -432,7 +422,7 @@ NumPy 进行精确余弦相似度检索，未使用 Milvus/ANN，这个就是；
 - `path`：从指定的模型目录读取配置和预训练权重。
 - `quantization_config=quantization`：使用前面定义的 NF4 4-bit 量化配置加载支持量化的层。
 - `torch_dtype=torch.float16`：未量化的浮点部分使用 FP16；量化层的计算类型由前面的量化配置指定。
-- `device_map={"": 0}`：把整个模型分配到第 0 张 GPU，也就是你的单张 A10。
+- `device_map={"": 0}`：把整个模型分配到第 0 张 GPU，也就是A10。
 - `attn_implementation="eager"`：使用 eager Attention 实现。
 - `local_files_only=True`：仅从本地加载，不在这一步联网下载。
 
@@ -442,13 +432,11 @@ NumPy 进行精确余弦相似度检索，未使用 Milvus/ANN，这个就是；
 
 ![Part 2 Step 4 - 2](images/part2-step-04-02.png)
 
-[//]: # (待添加：模型加载输出、显存占用截图与实践评论。)
-
 ### Step 5 · 基础模型同图推理：固定 Prompt + 解码参数
 
 使用未加载 LoRA 的基础模型生成基线，保存为 `baseline_prediction.json`。记录验证图片、Prompt 和生成参数，后续微调推理使用相同配置。
 
-先装填processor需要的对话模板，主要是将提示词塞进去，然后把图片和文本通过列表的形式转换为pytorch的张量类型，移到GPU
+先装填processor需要的对话模板，主要是将提示词塞进去，然后把图片和文本通过列表的形式转换为PyTorch的张量类型，移到GPU
 
 ```python
     # 按模型的对话模板组织文本，并添加供模型续写回答的起始标记。
@@ -469,7 +457,7 @@ eval模式主要控制 Dropout、BatchNorm 等层的工作方式，
 
 inference_mode使用推理模式，不会进行梯度更新
 
-这里用的是qwen vl instrcut，他的语言模型是自回归decode only ，所以输出的结果包含输入和输出，所以需要把结果包含的输入内容（这里面包括input里面的，像image和文本信息）截断。
+这里用的是Qwen2-VL Instruct，它的语言模型是自回归Decoder-only ，所以输出的结果包含输入和输出，所以需要把结果包含的输入内容（这里面包括input里面的，像image和文本信息）截断。
 
 自指的是模型自己之前生成的结果，也成为后续预测的依据
 
@@ -477,11 +465,9 @@ inference_mode使用推理模式，不会进行梯度更新
 
 ![Part 2 Step 5 - 1](images/part2-step-05-01.png)
 
-[//]: # (待添加：验证图片、基础模型输出截图与实践评论。)
-
 ### Step 6 · QLoRA：参数高效微调与 Adapter 防重复挂载
 
-LoRA 的思路是：基础模型的大部分参数保持不变，只训练少量新增参数。这个lora理解成一个adapter，外挂在基模的后面。
+LoRA 的思路是：基础模型的大部分参数保持不变，只训练少量新增参数。这个LoRA理解成一个adapter，外挂在基模的后面。
 
 需要import这些模块
 
@@ -493,9 +479,7 @@ LoRA 的思路是：基础模型的大部分参数保持不变，只训练少量
 
 ![Part 2 Step 6 - 1](images/part2-step-06-01.png)
 
-[//]: # (待添加：LoRA 配置、可训练参数数量截图与实践评论。)
-
-lora文件夹里面包含：
+LoRA文件夹里面包含：
 
 `adapter_model.safetensors`：保存训练得到的 A、B 矩阵等权重。
 
@@ -504,17 +488,41 @@ lora文件夹里面包含：
 默认普通 LoRA 的缩放系数为：lora_alpha / r，这保存在adapter_config.json里面；
 
 ```python
+    # 冻结基础权重并准备量化模型训练；梯度检查点以额外计算换取更少的激活显存。
     base_model = prepare_model_for_kbit_training(base_model, use_gradient_checkpointing=True)
+    # 训练时关闭生成用的 KV 缓存，配合梯度检查点使用。
+    base_model.config.use_cache = False
 
 ```
 
-PEFT 库提供的辅助函数，用于让已经以低比特量化方式加载的模型，为后续微调做好准备
+PEFT 库提供的辅助函数，冻结基模权重，准备低比特模型微调
 
 - 冻结现有的基础模型参数
 - 调整部分非量化参数的精度
-- 启用梯度检查点等训练准备use_gradient_checkpointing=True
+- use_gradient_checkpointing=True 
+  - 在 Forward 时少保存一些中间激活值，等到 Backward 时再重新计算
+- Gradient Checkpointing 主要针对训练阶段需要反向传播、保存激活值的特点，用重计算降低显存；
+- KV Cache 主要针对自回归推理阶段反复使用历史 Token 的特点，通过缓存历史 K、V 减少重复计算，提高推理效率。
+- 所以这两种通常配合使用，训练阶段使用梯度检查点，用增加计算量的代价来降低显存消耗；推理阶段用缓存KV的代价来提高推理效率
 
-  它会让模型在反向传播时重新计算部分中间结果，以增加计算量换取更低的显存占用。同时，按模型实现及检查点配置，设置必要的输入梯度支持，使梯度能够传到后续的 LoRA 参数。
+```python
+def train(records: list[dict], model, processor, *, epochs: int = 1,
+          accumulation: int = 4, learning_rate: float = 1e-4, seed: int = 20260520,
+          max_steps: int = 0) -> list[float]:
+```
+
+- `train_records`：训练样本列表，本次小样本流程是 19 张图片及其 Caption。
+- `model`：已经挂载 LoRA 的模型。
+- `processor`：模型配套的文本和图像处理器。
+- `epochs=1`：训练集遍历一轮。
+- `accumulation=4`：每处理一个样本累积梯度，通常每 4 个样本更新一次参数；最后不足 4 个的剩余样本也会触发一次更新。
+- `learning_rate=1e-4`：学习率。
+- `seed=settings.seed`：使用配置中的随机种子。
+- 没有传 `max_steps`，因此采用默认值 `0`，不额外限制优化器更新次数。
+
+
+
+
 
 ### Step 7 · 监督标签检查：只对 Assistant Caption 计算 Loss
 
@@ -524,8 +532,6 @@ PEFT 库提供的辅助函数，用于让已经以低比特量化方式加载的
 
 ![Part 2 Step 7 - 1](images/part2-step-07-01.png)
 
-[//]: # (待添加：有效监督文本、Token 检查截图与实践评论。)
-
 ### Step 8 · 单样本 Forward / Loss / Backward（不更新权重）
 
 按需开启 `RUN_GRADIENT_SMOKE_TEST`，用单样本检查 Loss 和 LoRA 梯度是否有限、是否存在非零梯度。这一步不执行 `optimizer.step()`，不进行权重更新。
@@ -533,8 +539,6 @@ PEFT 库提供的辅助函数，用于让已经以低比特量化方式加载的
 [Notebook 02 - Step 8](notebooks/02_multimodal_model_training_inference.ipynb#step-8--单样本-forward--loss--backward不更新权重)
 
 ![Part 2 Step 8 - 1](images/part2-step-08-01.png)
-
-[//]: # (待添加：单样本 Loss、梯度检查截图与实践评论；若跳过可注明。)
 
 ### Step 9 · 使用 19 张图片执行 QLoRA，并保存 Adapter
 
@@ -546,8 +550,6 @@ PEFT 库提供的辅助函数，用于让已经以低比特量化方式加载的
 
 ![Part 2 Step 9 - 2](images/part2-step-09-02.png)
 
-[//]: # (待添加：训练日志、Loss、耗时、显存及 Adapter 保存结果截图与实践评论。)
-
 ### Step 10 · 同图、同 Prompt 微调后推理与结果对比
 
 保存 LoRA Adapter 后，使用相同图片、Prompt 和生成参数执行微调后推理，保存 `inference_comparison.json`。对照参考 Caption、Base 和 LoRA 输出，记录具体变化；小样本同图对比不能证明新场景泛化能力提升。
@@ -555,8 +557,6 @@ PEFT 库提供的辅助函数，用于让已经以低比特量化方式加载的
 [Notebook 02 - Step 10](notebooks/02_multimodal_model_training_inference.ipynb#step-10--同图同-prompt-微调后推理与结果对比)
 
 ![Part 2 Step 10 - 1](images/part2-step-10-01.png)
-
-[//]: # (待添加：同图 Base / LoRA 输出对比截图与实践评论。)
 
 ## 5. 实测结果与评价边界
 
@@ -566,16 +566,18 @@ PEFT 库提供的辅助函数，用于让已经以低比特量化方式加载的
 | 划分 | 19 张训练 / 1 张验证 |
 | Embedding | tongyi-embedding-vision-plus；1152 维 |
 | 基础模型 | Qwen2-VL-2B-Instruct |
-| 训练 | V100 16GB；4-bit NF4 + FP16；QLoRA `r=8`, `alpha=16` |
+| 训练 | A10 24GB；4-bit NF4 + FP16；QLoRA `r=8`, `alpha=16` |
 | 可训练参数 | 2,179,072（约 0.0985%） |
 | 训练配置 | 1 Epoch，梯度累积 4，`1e-4` 学习率 |
 
 **GPT 参考 Caption**：
+
 > A city street approaches a signalized intersection with marked crosswalks, cars ahead, and pedestrians on both sidewalks. Multi-story brick buildings line the road under a cloudy daytime sky.
 
 **微调前**：输出了建筑、车辆、行人、交通灯、天气等 7 条列表，最后因 `max_new_tokens=128` 被截断。
 
 **微调后**：
+
 > A busy urban street with brick buildings on both sides, traffic lights, pedestrians, and vehicles, with a cloudy sky overhead.
 
 这证明实际的**工程数据链路 / QLoRA 风格适配**已在 DSW 走通，但相似连续帧的 19/1 验证**无法证明**跨夜间、雨天或不同道路的泛化提升。
@@ -583,7 +585,7 @@ PEFT 库提供的辅助函数，用于让已经以低比特量化方式加载的
 ## 6. 常见错误与排查
 
 - **找不到变量、模型或 Processor**：Kernel 重启会清空内存；从 Notebook Step 1 顺序运行，或复用已经保存的 JSONL、模型缓存和 Adapter。
-- **`NOT configured`**：检查 `.env` 文件是否放在仓库根目录，以及变量名是否与 [.env.example](.env.example) 一致。Notebook 仅确认配置非空；DLF 真正的网络/权限验证在 Notebook 01 Step 4。
+- `NOT configured`：检查 `.env` 文件是否放在仓库根目录，以及变量名是否与 [.env.example](.env.example) 一致。Notebook 仅确认配置非空；DLF 真正的网络/权限验证在 Notebook 01 Step 4。
 - **DLF AccessDenied / Trusted VPC / DatabaseNoPermission**：检查 REST API 开通、Warehouse、OSS 与 RAM 授权、DSW 网络环境。
 - **LoRA 重复挂载**：不要在已挂 Adapter 的模型上重复调用 `get_peft_model()`；重启 Kernel 后重新加载基础模型和 Adapter。
 
@@ -594,5 +596,3 @@ PEFT 库提供的辅助函数，用于让已经以低比特量化方式加载的
 > 许可注意：仓库没有附带 nuScenes 图片或预训练模型；相关数据与模型需遵循其原许可。仓库尚未额外指定源码许可证。
 
 **成本与数据安全补充**：`USE_FULL_MINI=true` 会扩大 Caption 和 Embedding API 调用量；执行前需确认额度、速率、云盘空间。Notebook 01 Step 9 采用备份后 Overwrite 的实验表向量回填策略，不要对生产表直接执行。
-
-**内容范围**：Notion 当前正文详细记录到 Part 1 Step 10；Part 2、实测结果与常见问题沿用本仓库原 README 的已有说明。Notion 配图已保存至仓库的 images/ 目录。
